@@ -21,7 +21,7 @@ public class AppVersionCheckService : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            await RunVersionCheckAsync(stoppingToken);
+            await RunVersionCheckAsync(ProductVersion.Current, stoppingToken);
             try
             {
                 await Task.Delay(CheckInterval, stoppingToken);
@@ -33,7 +33,9 @@ public class AppVersionCheckService : BackgroundService
         }
     }
 
-    private async Task RunVersionCheckAsync(CancellationToken ct)
+    // currentVersion is a parameter rather than read from ProductVersion inside so tests
+    // can exercise an instance that is ahead of, level with, or behind the release.
+    internal async Task RunVersionCheckAsync(string currentVersion, CancellationToken ct)
     {
         try
         {
@@ -49,7 +51,10 @@ public class AppVersionCheckService : BackgroundService
             if (stored != latestVersion)
             {
                 await updateRepo.SetLatestApplicationVersionAsync(latestVersion, ct);
-                if (latestVersion != ProductVersion.Current)
+                // A newer release only. The release check can return an older version
+                // (releases/latest lagging, or a stale value after rate limiting), and
+                // string inequality would announce that as an available update.
+                if (AppVersionComparison.IsUpdateAvailable(currentVersion, latestVersion))
                 {
                     await notificationService.NotifyAsync(
                         $"Application version {latestVersion} is available. Current version: {ProductVersion.Display}.",

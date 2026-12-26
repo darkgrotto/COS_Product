@@ -1,7 +1,5 @@
 using CountOrSell.Data.Images;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 
 namespace CountOrSell.Api.Services;
 
@@ -20,7 +18,17 @@ public class AvatarService : IAvatarService
         ["image/jpeg"] = new byte[] { 0xFF, 0xD8, 0xFF },
         ["image/png"]  = new byte[] { 0x89, 0x50, 0x4E, 0x47 },
         ["image/gif"]  = new byte[] { 0x47, 0x49, 0x46, 0x38 },
-        ["image/webp"] = new byte[] { 0x52, 0x49, 0x46, 0x46 }, // RIFF header; further bytes checked below
+        ["image/webp"] = new byte[] { 0x52, 0x49, 0x46, 0x46 }, // RIFF header; the decoder's format is checked below
+    };
+
+    // The format the decoder must detect for each permitted MIME type. Magic bytes alone
+    // are not enough: a RIFF header is shared by WebP, WAV and AVI.
+    private static readonly IReadOnlyDictionary<string, SKEncodedImageFormat> ExpectedFormat = new Dictionary<string, SKEncodedImageFormat>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["image/jpeg"] = SKEncodedImageFormat.Jpeg,
+        ["image/png"]  = SKEncodedImageFormat.Png,
+        ["image/gif"]  = SKEncodedImageFormat.Gif,
+        ["image/webp"] = SKEncodedImageFormat.Webp,
     };
 
     public AvatarService(IImageStore imageStore)
@@ -59,34 +67,81 @@ public class AvatarService : IAvatarService
                 return (null, "File content does not match the declared image format.");
         }
 
-        // Decode, resize, and re-encode as JPEG
         try
         {
-            // Inspect the header before a full decode and reject oversized images so a
-            // small compressed file cannot expand to a gigapixel bitmap (decode bomb).
-            var info = Image.Identify(data);
-            if ((long)info.Width * info.Height > MaxSourcePixels)
-                return (null, "Image dimensions are too large.");
-
-            using var image = Image.Load(data);
-            if (image.Width > MaxDimension || image.Height > MaxDimension)
-            {
-                image.Mutate(ctx => ctx.Resize(new ResizeOptions
-                {
-                    Size = new Size(MaxDimension, MaxDimension),
-                    Mode = ResizeMode.Max,
-                }));
-            }
-
-            using var output = new MemoryStream();
-            var encoder = new JpegEncoder { Quality = 85 };
-            image.Save(output, encoder);
-            return (output.ToArray(), null);
+            return EncodeAvatar(data, ExpectedFormat[mime]);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return (null, $"Could not decode image: {ex.Message}");
+            // Skia reports most failures by returning null, handled inside. Anything that
+            // still throws is a malformed upload, not a server fault; the exception text is
+            // not returned because it can describe internals.
+            return (null, "Could not decode image.");
         }
+    }
+
+    // Decode, shrink to fit MaxDimension, flatten onto white and re-encode as JPEG.
+    // Re-encoding means the stored file never carries the uploaded bytes (metadata,
+    // embedded profiles, trailing payloads) forward.
+    private static (byte[]? jpeg, string? error) EncodeAvatar(byte[] data, SKEncodedImageFormat expected)
+    {
+        const string decodeError = "Could not decode image.";
+
+        using var skData = SKData.CreateCopy(data);
+        using var codec = SKCodec.Create(skData);
+        if (codec == null)
+            return (null, decodeError);
+
+        if (codec.EncodedFormat != expected)
+            return (null, "File content does not match the declared image format.");
+
+        // The codec reads dimensions from the header without decoding pixels, so an
+        // oversized image is rejected before a small compressed file can expand to a
+        // gigapixel bitmap (decode bomb).
+        var width = codec.Info.Width;
+        var height = codec.Info.Height;
+        if (width <= 0 || height <= 0)
+            return (null, decodeError);
+        if ((long)width * height > MaxSourcePixels)
+            return (null, "Image dimensions are too large.");
+
+        // Decode explicitly rather than via SKBitmap.Decode, which also accepts
+        // IncompleteInput and would store a truncated upload as a partly blank avatar.
+        var decodeInfo = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap();
+        if (!bitmap.TryAllocPixels(decodeInfo))
+            return (null, decodeError);
+        if (codec.GetPixels(decodeInfo, bitmap.GetPixels()) != SKCodecResult.Success)
+            return (null, decodeError);
+
+        // Fit within MaxDimension x MaxDimension, preserving aspect ratio; never upscale.
+        var scale = Math.Min(1.0, Math.Min((double)MaxDimension / width, (double)MaxDimension / height));
+        var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
+        var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
+
+        // JPEG has no alpha channel. Draw onto an opaque white surface so transparent
+        // regions become white rather than whatever colour the encoder leaves behind.
+        var targetInfo = new SKImageInfo(targetWidth, targetHeight, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var surface = SKSurface.Create(targetInfo);
+        if (surface == null)
+            return (null, decodeError);
+
+        using (var source = SKImage.FromBitmap(bitmap))
+        {
+            surface.Canvas.Clear(SKColors.White);
+            // Mipmapped sampling keeps large reductions (e.g. 6000px -> 200px) from aliasing.
+            surface.Canvas.DrawImage(
+                source,
+                new SKRect(0, 0, targetWidth, targetHeight),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
+
+        using var snapshot = surface.Snapshot();
+        using var encoded = snapshot.Encode(SKEncodedImageFormat.Jpeg, 85);
+        if (encoded == null)
+            return (null, decodeError);
+
+        return (encoded.ToArray(), null);
     }
 
     public Task<byte[]?> GetAvatarAsync(Guid userId, CancellationToken ct) =>
