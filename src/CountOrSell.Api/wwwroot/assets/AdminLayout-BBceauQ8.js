@@ -1,0 +1,1 @@
+import{ct as e,it as t,ot as n,st as r}from"./index-DJSHCgAu.js";var i=t();function a(){let{pathname:t}=e();return t===`/admin`||t===`/admin/`?i.jsx(n,{to:`/admin/dashboard`,replace:!0}):i.jsx(r,{})}export{a as AdminLayout};

@@ -1,0 +1,1 @@
+import{it as e}from"./index-DJSHCgAu.js";var t=e();function n(){return t.jsxs(`div`,{children:[t.jsx(`h2`,{className:`text-lg font-semibold mb-4`,children:`Log Forwarding`}),t.jsx(`p`,{className:`text-sm text-muted-foreground`,children:`Log forwarding configuration is not yet available in this release.`})]})}export{n as LogForwarding};
