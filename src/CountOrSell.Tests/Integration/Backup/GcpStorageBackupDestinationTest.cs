@@ -15,8 +15,7 @@ public class GcpStorageBackupDestinationTest : IAsyncLifetime
     private const int FakeGcsHostPort = 14443;
     private const int FakeGcsContainerPort = 4443;
 
-    private readonly IContainer _fakeGcs = new ContainerBuilder()
-        .WithImage("fsouza/fake-gcs-server:1.49.2")
+    private readonly IContainer _fakeGcs = new ContainerBuilder("fsouza/fake-gcs-server:1.49.2")
         // -external-url controls the host:port embedded in Location headers for
         // resumable uploads; without it the server returns `http://0.0.0.0:4443/...`
         // (its bind address), which the .NET SDK then tries to follow and fails to
@@ -26,7 +25,7 @@ public class GcpStorageBackupDestinationTest : IAsyncLifetime
                      "-public-host", $"localhost:{FakeGcsHostPort}",
                      "-external-url", $"http://localhost:{FakeGcsHostPort}")
         .WithPortBinding(FakeGcsHostPort, FakeGcsContainerPort)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilPortIsAvailable(FakeGcsContainerPort))
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(FakeGcsContainerPort))
         .Build();
 
     private string _endpoint = string.Empty;

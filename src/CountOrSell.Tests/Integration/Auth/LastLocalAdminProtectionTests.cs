@@ -36,8 +36,7 @@ public class LastLocalAdminBlockedTests
 
     private static async Task<(AppDbContext db, PostgreSqlContainer container)> CreateFreshDbAsync()
     {
-        var container = new PostgreSqlBuilder()
-            .WithImage("postgres:16-alpine")
+        var container = new PostgreSqlBuilder("postgres:16-alpine")
             .WithDatabase("test_db")
             .WithUsername("test")
             .WithPassword("test")
