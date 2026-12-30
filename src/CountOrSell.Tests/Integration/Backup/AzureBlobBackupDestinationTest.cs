@@ -6,8 +6,7 @@ namespace CountOrSell.Tests.Integration.Backup;
 
 public class AzureBlobBackupDestinationTest : IAsyncLifetime
 {
-    private readonly AzuriteContainer _azurite = new AzuriteBuilder()
-        .WithImage("mcr.microsoft.com/azure-storage/azurite:latest")
+    private readonly AzuriteContainer _azurite = new AzuriteBuilder("mcr.microsoft.com/azure-storage/azurite:latest")
         .Build();
 
     private string _connectionString = string.Empty;

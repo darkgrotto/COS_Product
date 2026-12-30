@@ -6,8 +6,7 @@ namespace CountOrSell.Tests.Integration.Backup;
 
 public class AwsS3BackupDestinationTest : IAsyncLifetime
 {
-    private readonly LocalStackContainer _localstack = new LocalStackBuilder()
-        .WithImage("localstack/localstack:3")
+    private readonly LocalStackContainer _localstack = new LocalStackBuilder("localstack/localstack:3")
         .Build();
 
     private string _serviceUrl = string.Empty;
